@@ -162,11 +162,19 @@ def build_video_filtergraph(
     )
 
     if eff_outro_s > 0.0:
-        # Split before captions/watermark/intro so the live-blurred outro
-        # cleanly covers everything on top during the final seconds.
-        parts.append(f"{current}split=2[vpre_main][vpre_outro]")
-        main_src = "[vpre_main]"
+        # Partition the timeline into body (0..outro_start) and tail
+        # (outro_start..end) and rejoin with concat rather than running a
+        # full-clip overlay against a late-starting branch. An overlay waiting
+        # for a branch trimmed to ``outro_start`` forces FFmpeg to buffer every
+        # uncompressed 1080p frame of the entire clip in RAM (30+ GB on a 3-min
+        # clip -> Linux OOM killer exit -9). Concat drains body frames first
+        # while the tail trim discards them, keeping memory constant (~200 MB).
+        outro_start = max(0.0, request.duration_s - eff_outro_s)
+        parts.append(f"{current}split=2[vbody_in][vtail_in]")
+        parts.append(f"[vbody_in]trim=end={outro_start:.4f},setpts=PTS-STARTPTS[vbody_raw]")
+        main_src = "[vbody_raw]"
     else:
+        outro_start = 0.0
         main_src = current
 
     if request.burn_captions and subtitle_name is not None:
@@ -203,27 +211,32 @@ def build_video_filtergraph(
         parts.append(f"{main_cur}format=yuv420p[vout]")
         return ";".join(parts)
 
-    outro_start = max(0.0, request.duration_s - eff_outro_s)
     fade_s = min(outro_module.OUTRO_FADE_S, eff_outro_s * 0.4)
     slide_s = min(outro_module.OUTRO_SLIDE_S, eff_outro_s * 0.5)
     slide_px = max(24, int(min(out_w, out_h) * 0.052))
 
+    # Build the 3-second outro tail starting at local t=0 so overlay framesync
+    # never buffers more than a couple of frames.
+    parts.append(f"{main_cur}format=yuv420p[vbody_done]")
     parts.append(
-        f"[vpre_outro]trim=start={outro_start:.4f},"
-        f"boxblur=20:2,drawbox=x=0:y=0:w=iw:h=ih:color=0x080a10@0.58:t=fill[voutro_bg]"
+        f"[vtail_in]trim=start={outro_start:.4f},setpts=PTS-STARTPTS,"
+        f"split=2[vtail_clean][vtail_blur_in]"
     )
-    parts.append(f"[{outro_input_index}:v]setpts=PTS+{outro_start:.4f}/TB[voutro_png]")
     parts.append(
-        f"[voutro_bg][voutro_png]overlay=x=0:"
-        f"y='if(lt(t-{outro_start:.4f},{slide_s:.4f}),"
-        f"round({slide_px}*pow(1-(t-{outro_start:.4f})/{slide_s:.4f},3)),0)':"
+        "[vtail_blur_in]boxblur=20:2,"
+        "drawbox=x=0:y=0:w=iw:h=ih:color=0x080a10@0.58:t=fill[voutro_bg]"
+    )
+    parts.append(
+        f"[voutro_bg][{outro_input_index}:v]overlay=x=0:"
+        f"y='if(lt(t,{slide_s:.4f}),"
+        f"round({slide_px}*pow(1-t/{slide_s:.4f},3)),0)':"
         f"shortest=1,format=rgba,"
-        f"fade=t=in:st={outro_start:.4f}:d={fade_s:.4f}:alpha=1[voutro]"
+        f"fade=t=in:st=0:d={fade_s:.4f}:alpha=1[voutro]"
     )
     parts.append(
-        f"{main_cur}[voutro]overlay=0:0:enable='gte(t,{outro_start:.4f})':eof_action=repeat,"
-        f"format=yuv420p[vout]"
+        "[vtail_clean][voutro]overlay=0:0:eof_action=repeat,format=yuv420p[vtail_done]"
     )
+    parts.append("[vbody_done][vtail_done]concat=n=2:v=1:a=0,format=yuv420p[vout]")
 
     return ";".join(parts)
 

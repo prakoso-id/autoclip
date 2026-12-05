@@ -90,5 +90,6 @@ def test_filtergraph_wires_intro_watermark_and_outro_together(tmp_path: Path) ->
     assert "[2:v]overlay=0:0" in graph
     assert "[3:v]format=rgba" in graph
     assert "enable='lte(t,3.0000)'" in graph
-    assert "enable='gte(t,7.0000)':eof_action=repeat" in graph
-    assert "[vout]" in graph
+    assert "trim=end=7.0000,setpts=PTS-STARTPTS[vbody_raw]" in graph
+    assert "trim=start=7.0000,setpts=PTS-STARTPTS" in graph
+    assert "[vbody_done][vtail_done]concat=n=2:v=1:a=0,format=yuv420p[vout]" in graph
