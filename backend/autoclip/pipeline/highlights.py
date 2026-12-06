@@ -138,6 +138,7 @@ async def detect(
     concurrency = LOCAL_CONCURRENCY if provider.name == "ollama" else HOSTED_CONCURRENCY
     semaphore = asyncio.Semaphore(concurrency)
     completed = 0
+    errors: list[str] = []
     lock = asyncio.Lock()
 
     async def run_window(window: TranscriptWindow) -> list[ClipCandidate]:
@@ -154,6 +155,7 @@ async def detect(
                     window.last_word,
                     exc,
                 )
+                errors.append(str(exc))
                 candidates = []
             async with lock:
                 completed += 1
@@ -165,6 +167,8 @@ async def detect(
     candidates = [c for group in results for c in group]
 
     if not candidates:
+        if len(errors) == len(windows) and errors:
+            raise HighlightError(errors[0])
         raise HighlightError(
             "No clips were found. This can mean the video genuinely has no "
             "self-contained highlights, or that the model struggled with the "

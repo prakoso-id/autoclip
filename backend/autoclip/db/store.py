@@ -143,6 +143,8 @@ def update_job(
     status: JobStatus | None = None,
     current_stage: str | None = None,
     progress: float | None = None,
+    provider: str | None = None,
+    settings: dict[str, Any] | None = None,
     error: str | None | _Unset = UNSET,
     started_at: str | None | _Unset = UNSET,
     finished_at: str | None | _Unset = UNSET,
@@ -159,9 +161,12 @@ def update_job(
         ("status", status),
         ("current_stage", current_stage),
         ("progress", progress),
+        ("provider", provider),
     ):
         if value is not None:
             fields[name] = value
+    if settings is not None:
+        fields["settings_json"] = json.dumps(settings)
 
     for name, value in (
         ("error", error),

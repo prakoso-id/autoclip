@@ -153,7 +153,22 @@ async def retry_job(job_id: str) -> JobOut:
             detail=f"Only failed or cancelled jobs can be retried (this one is {job.status}).",
         )
 
-    await asyncio.to_thread(store.update_job, job_id, status="queued", error=None, progress=0.0)
+    # Refresh active provider & model from current settings on retry so a user
+    # who switches models after a provider error can resume without re-transcribing.
+    current_settings = load_settings()
+    merged_settings = dict(job.settings) if isinstance(job.settings, dict) else {}
+    merged_settings["active_provider"] = current_settings.active_provider
+    merged_settings["providers"] = current_settings.model_dump(mode="json")["providers"]
+
+    await asyncio.to_thread(
+        store.update_job,
+        job_id,
+        status="queued",
+        error=None,
+        progress=0.0,
+        provider=current_settings.active_provider,
+        settings=merged_settings,
+    )
     queue.notify()
 
     updated = await asyncio.to_thread(store.get_job, job_id)
